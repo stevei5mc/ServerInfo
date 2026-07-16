@@ -8,6 +8,17 @@ server-info:
 # 服务器信息更新方式 可选: Simple, Details
 UpdateInfoProvide: "Simple"
 
+# 网络查询线程配置
+Network:
+  # 更新周期，单位为 tick（20 tick = 1 秒）
+  update-interval-ticks: 100
+  # 同时执行的最大服务器查询数
+  max-concurrent-queries: 8
+  # 等待执行的最大查询数；超过容量的查询将在本轮跳过
+  queue-capacity: 256
+  # 单次 UDP 接收超时，单位为毫秒
+  socket-timeout-millis: 5000
+
 # 在MOTD显示所有服务器的玩家数量总数
 sync-player: false
 

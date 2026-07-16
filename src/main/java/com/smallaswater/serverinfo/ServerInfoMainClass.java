@@ -11,6 +11,7 @@ import cn.nukkit.event.player.PlayerFormRespondedEvent;
 import cn.nukkit.event.server.QueryRegenerateEvent;
 import cn.nukkit.form.response.FormResponseSimple;
 import cn.nukkit.plugin.PluginBase;
+import cn.nukkit.scheduler.TaskHandler;
 import cn.nukkit.utils.Config;
 import cn.nukkit.utils.TextFormat;
 import com.smallaswater.serverinfo.network.UpdateServerInfoRunnable;
@@ -26,8 +27,6 @@ import tip.utils.Api;
 import java.net.InetSocketAddress;
 import java.util.*;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ThreadPoolExecutor;
 
 /**
  * @author SmallasWater
@@ -36,8 +35,6 @@ import java.util.concurrent.ThreadPoolExecutor;
  */
 public class ServerInfoMainClass extends PluginBase implements Listener {
 
-
-    public static final ThreadPoolExecutor THREAD_POOL = (ThreadPoolExecutor) Executors.newCachedThreadPool();
     public static final Random RANDOM = new Random();
     public static final List<String> SUPPORTED_LANGUAGES = Arrays.asList("chs", "eng");
 
@@ -58,6 +55,9 @@ public class ServerInfoMainClass extends PluginBase implements Listener {
     @Getter
     private boolean hasGameCore = false;
 
+    private UpdateServerInfoRunnable serverInfoUpdater;
+    private TaskHandler serverInfoUpdateTask;
+
     @Override
     public void onLoad() {
         instance = this;
@@ -65,17 +65,18 @@ public class ServerInfoMainClass extends PluginBase implements Listener {
 
     @Override
     public void onEnable() {
-        updateConfig();
+        this.saveDefaultConfig();
+        this.reloadConfig();
+        this.updateConfig();
+        this.reloadConfig();
+
         try {
             Class.forName("cn.lanink.gamecore.GameCore");
             this.hasGameCore = true;
         } catch (Exception ignored) {
 
         }
-        this.saveDefaultConfig();
         this.saveResource("变量说明.txt", true);
-
-        this.reloadConfig();
         String lang = "chs";
         String serverLang = this.getServer().getLanguage().getLang();
         if (SUPPORTED_LANGUAGES.contains(serverLang)) {
@@ -95,10 +96,7 @@ public class ServerInfoMainClass extends PluginBase implements Listener {
         this.loadServer();
 
         this.getLogger().info("服务器信息加载完成");
-
-        this.getServer().getScheduler().scheduleTask(this, () -> { //使用task在服务器启动完成后开始获取信息
-            THREAD_POOL.execute(new UpdateServerInfoRunnable());
-        });
+        this.startServerInfoUpdater();
 
         this.getServer().getPluginManager().registerEvents(this, this);
         this.getServer().getPluginManager().registerEvents(new ServerStopListener(), this);
@@ -125,6 +123,11 @@ public class ServerInfoMainClass extends PluginBase implements Listener {
             this.variableUpdateTask = new VariableUpdateTask(this);
             this.getServer().getScheduler().scheduleRepeatingTask(this, this.variableUpdateTask, 100, true);
         }
+    }
+
+    @Override
+    public void onDisable() {
+        this.stopServerInfoUpdater();
     }
 
     public Config getLanguage() {
@@ -188,9 +191,14 @@ public class ServerInfoMainClass extends PluginBase implements Listener {
     public boolean onCommand(CommandSender sender, Command command, String label, String[] args) {
         if (args.length > 0) {
             if ("reload".equalsIgnoreCase(args[0]) && sender.isOp()) {
+                this.stopServerInfoUpdater();
                 saveDefaultConfig();
                 reloadConfig();
+                updateConfig();
+                reloadConfig();
+                this.syncPlayer = this.getConfig().getBoolean("sync-player", false);
                 loadServer();
+                this.startServerInfoUpdater();
                 sender.sendMessage("配置文件重载完成");
                 return true;
             }
@@ -246,6 +254,40 @@ public class ServerInfoMainClass extends PluginBase implements Listener {
         if (!config.exists("ServerCloseTransfer.ServerList")) {
             config.set("ServerCloseTransfer.ServerList", Arrays.asList(""));
         }
+        if (!config.exists("Network.update-interval-ticks")) {
+            config.set("Network.update-interval-ticks", 100);
+        }
+        if (!config.exists("Network.max-concurrent-queries")) {
+            config.set("Network.max-concurrent-queries", 8);
+        }
+        if (!config.exists("Network.queue-capacity")) {
+            config.set("Network.queue-capacity", 256);
+        }
+        if (!config.exists("Network.socket-timeout-millis")) {
+            config.set("Network.socket-timeout-millis", 5000);
+        }
         config.save();
+    }
+
+    private void startServerInfoUpdater() {
+        this.stopServerInfoUpdater();
+        this.serverInfoUpdater = new UpdateServerInfoRunnable();
+        int updateIntervalTicks = Math.max(1, this.getConfig().getInt("Network.update-interval-ticks", 100));
+        this.serverInfoUpdateTask = this.getServer().getScheduler().scheduleRepeatingTask(
+                this,
+                this.serverInfoUpdater,
+                updateIntervalTicks
+        );
+    }
+
+    private void stopServerInfoUpdater() {
+        if (this.serverInfoUpdateTask != null) {
+            this.serverInfoUpdateTask.cancel();
+            this.serverInfoUpdateTask = null;
+        }
+        if (this.serverInfoUpdater != null) {
+            this.serverInfoUpdater.shutdown();
+            this.serverInfoUpdater = null;
+        }
     }
 }
